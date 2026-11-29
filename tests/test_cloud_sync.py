@@ -22,6 +22,8 @@ FAKE='''(initial)=>{
     if(window.__cloudMock.failAppend&&url.includes(':append'))return response({error:{message:'Injected failure'}},503);
     if(url.endsWith('/v4/spreadsheets')&&o.method==='POST')return response({spreadsheetId:'sheetMock1234567890123456'});
     if(url.includes('/values:batchUpdate'))return response({totalUpdatedCells:22});
+    if(url.includes('?fields=sheets'))return response({sheets:[{properties:{title:'LearningLog'}},{properties:{title:'Config'}},{properties:{title:'ReviewLog'}}]});
+    if(url.includes('ReviewLog'))return response({values:[['review_id','bank_version','question_id','question_version','reviewed_at','status','assessment','topics','remaining'],...(window.__cloudMock.reviews||[])]});
     if(url.includes('/values:batchGet'))return response({valueRanges:[{values:[['schema_version','ipa-study-cloud-log-v1']]},{values:[head]}]});
     if(url.includes(':append')){
       const rows=JSON.parse(o.body).values;window.__cloudMock.rows.push(...rows);
@@ -93,6 +95,14 @@ with sync_playwright() as pw:
   msg=connect(p2,client=CLIENT,sheet=SHEET)
   ok('別ブラウザで10問と採点セットを復元','同期成功' in msg and p2.evaluate('window.__IPA_APP_STATUS__.records')==10 and p2.evaluate('window.__IPA_APP_STATUS__.attempts')==1)
   ok('別ブラウザの初回接続は不要な追記なし',p2.evaluate("window.__cloudMock.requests.filter(x=>x.url.includes(':append')).length") == 0)
+  # Synthetic lecture fixture; no private data.
+  p2.evaluate("(row)=>{window.__cloudMock.reviews=[row]}",['test-review',SEED['bank_version'],SEED['questions'][0]['question_id'],SEED['questions'][0]['question_version'],'2020-01-01T00:00:00+09:00','completed','test assessment','test topics','test remaining'])
+  p2.locator('[data-cloud="sync"]').click()
+  p2.wait_for_function("document.querySelector('#cloud-status').textContent.includes('講義記録1件取得')")
+  ok('講義記録は採点記録に混ぜず保存',p2.evaluate("JSON.parse(localStorage.getItem('ipa-system-unified-study-v1')).reviews.length")==1 and p2.evaluate('window.__IPA_APP_STATUS__.records')==10)
+  p2.locator('button[data-view="dashboard"]').click()
+  ok('ダッシュボードに講義復習管理を表示',p2.locator('#review-tracking').count()==1)
+  p2.locator('button[data-view="cloud"]').click()
   # Inject a corrupted answer with same ID, ensure reject without modifying local state.
   changed=p2.evaluate('window.__cloudMock.rows'); rec=next(row for row in changed if row[0]=='RECORD')
   bad=json.loads(rec[19]);bad['answer']='?' if bad['answer']!='?' else 'B'
