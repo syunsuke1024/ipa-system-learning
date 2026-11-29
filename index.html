@@ -940,7 +940,7 @@ window.IPACloudSync = (() => {
       <div class="actions"><button id="add-bank" class="btn primary" data-import-bank="1">問題集JSONを追加</button><button class="btn" data-sync="1">公開カタログを再読込</button></div>
       <p id="catalog-status" class="micro">カタログ：${esc(state.catalogStatus)}</p>
       <p class="micro">JSONの項目や解説の欠落・ID重複を検査します。ただし技術的な正確性・誤答の妥当性は自動で保証できません。品質監査済みのデータを追加してください。</p>
-      <div class="library-list">${rows}</div></div>${renderReviewTracking()}${renderBackupPanel()}`;
+      <div class="library-list">${rows}</div></div>${renderBackupPanel()}`;
   }
   function renderDashboard() {
     const rows = chosenRecords(), major = state.reportMajor;
@@ -1030,14 +1030,15 @@ window.IPACloudSync = (() => {
     const latest = new Map();
     for (const r of rows) if (!latest.has(recordQuestionKey(r))) latest.set(recordQuestionKey(r), r);
     const wrong = [...latest.values()].filter(r => !r.correct);
+    const statusByKey=new Map(reviewEntries().map(e=>[recordQuestionKey(e.wrong),e.status]));
     const review = wrong.slice(0, 50).map(r => {
       const q = questionAt(r.bank_version, r.question_id, r.question_version);
       if (!q) return `<p class="micro">${esc(r.question_id)}（問題本文未登録） · ${r.unknown ? 'わからない' : '不正解'}</p>`;
-      return `<details class="review" open><summary>${esc(r.question_id)} · ${esc(q.minor)} · ${r.unknown ? 'わからない' : '不正解'}</summary><p class="stem">${esc(q.stem)}</p>${renderExplanation(q, r.answer)}</details>`;
+      return `<details class="review" open><summary>${esc(r.question_id)} · ${esc(q.minor)} · ${r.unknown ? 'わからない' : '不正解'} · ${reviewLabels[statusByKey.get(recordQuestionKey(r))]}</summary><p class="stem">${esc(q.stem)}</p>${renderExplanation(q, r.answer)}</details>`;
     }).join('');
     return `<div class="panel"><div class="head-row"><h2>復習・全履歴</h2><span class="tag">${rows.length}記録</span></div><p class="micro">最新の回答が不正解・「わからない」の問題を復習できます。古い記録も削除されません。</p>
       <h3>重点復習 ${wrong.length}問</h3>${wrong.length ? review : '<p class="empty">現在、重点復習の対象はありません。</p>'}
-      <h3>問題単位の採点履歴</h3><div class="tablewrap"><table><thead><tr><th>日時</th><th>問題集・ID・版</th><th>科目・分類</th><th>区分</th><th>回答</th><th>正誤</th></tr></thead><tbody>${rows.slice(0, 300).map(r => `<tr><td>${esc(jpDate(r.submitted_at))}</td><td><span class="micro">${esc(r.bank_version)}</span><br>${esc(r.question_id)} / ${esc(r.question_version)}</td><td>${esc(r.section)} · ${esc(r.major)} › ${esc(r.minor)}</td><td>${r.mode === 'mock' ? '模試' : '演習'}・${r.is_first_seen ? '初見' : '再演習'}</td><td>${r.unknown ? 'わからない' : esc(r.answer)}</td><td>${r.correct ? '正解' : r.unknown ? 'わからない' : '不正解'}</td></tr>`).join('')}</tbody></table></div>${rows.length > 300 ? `<p class="micro">画面は最新300件を表示中（${rows.length}件の記録はJSONにすべて保存）。</p>` : ''}</div>${renderBackupPanel()}`;
+      <h3>問題単位の採点履歴</h3><div class="tablewrap"><table><thead><tr><th>日時</th><th>問題集・ID・版</th><th>科目・分類</th><th>区分</th><th>回答</th><th>正誤</th></tr></thead><tbody>${rows.slice(0, 300).map(r => `<tr><td>${esc(jpDate(r.submitted_at))}</td><td><span class="micro">${esc(r.bank_version)}</span><br>${esc(r.question_id)} / ${esc(r.question_version)}</td><td>${esc(r.section)} · ${esc(r.major)} › ${esc(r.minor)}</td><td>${r.mode === 'mock' ? '模試' : '演習'}・${r.is_first_seen ? '初見' : '再演習'}</td><td>${r.unknown ? 'わからない' : esc(r.answer)}</td><td>${r.correct ? '正解' : r.unknown ? 'わからない' : '不正解'}</td></tr>`).join('')}</tbody></table></div>${rows.length > 300 ? `<p class="micro">画面は最新300件を表示中（${rows.length}件の記録はJSONにすべて保存）。</p>` : ''}</div>${renderReviewTracking()}${renderBackupPanel()}`;
   }
   function renderBackupPanel() {
     return `<div class="panel"><h3>成績の保存・移行</h3><p>このアプリは成績をブラウザ内に保存します。JSONバックアップには、履歴と登録済み問題集の両方を収録します。</p>
