@@ -20,24 +20,37 @@ with sync_playwright() as pw:
     page.locator(f'button[data-mock-start="{BANK["bank_version"]}"]').click()
     part1=[q for q in BANK['questions'] if q['section']=='A1']
     part2=[q for q in BANK['questions'] if q['section'] in ['A2','B']]
-    assert page.locator('input[data-mock-answer]').count()==300
+    assert page.locator('input[data-mock-answer]').count()==50
+    assert page.locator('article.question').count()==10
     assert page.get_by_text('正解：',exact=False).count()==0
-    # Actual correct choices for all A1, except one intentionally unknown and one intentionally wrong.
-    choices=[]
-    for i,q in enumerate(part1):
-        ans=q['answer'] if i>=2 else ('?' if i==0 else next(a for a in 'ABCD' if a!=q['answer']))
-        choices.append({'id':q['question_id'],'answer':ans})
-    result=page.evaluate('''qs=>{ for(const q of qs){const inputs=[...document.querySelectorAll('input[data-mock-answer]')];const el=inputs.find(e=>e.dataset.mockAnswer===q.id&&e.value===q.answer);if(!el)return q.id; el.click();}return 'ok';}''',choices)
-    assert result=='ok',result
+    # Every displayed group gets its own screen. Grade is still withheld until 95q final submission.
+    def fill_current(qs):
+        choices=[]
+        for q in qs:
+            k=part1.index(q) if q in part1 else -1
+            ans=q['answer'] if k>=2 or k<0 else ('?' if k==0 else next(a for a in 'ABCD' if a!=q['answer']))
+            choices.append({'id':q['question_id'],'answer':ans})
+        result=page.evaluate('''qs=>{for(const q of qs){const el=[...document.querySelectorAll('input[data-mock-answer]')].find(e=>e.dataset.mockAnswer===q.id&&e.value===q.answer);if(!el)return q.id;el.click();}return 'ok';}''',choices)
+        assert result=='ok',result
+    for i in range(6):
+        page.locator(f'button[data-mock-page="{i}"]').first.click()
+        assert page.locator('article.question').count()==10
+        fill_current(part1[i*10:(i+1)*10])
+        assert page.evaluate('window.__IPA_APP_STATUS__.records')==0
     assert '60/60問回答済み' in page.locator('main').inner_text()
     page.locator('button[data-mock-phase]').click();page.locator('button[data-modal="no"]').click()
     assert page.evaluate('window.__IPA_APP_STATUS__.records')==0
     page.locator('button[data-mock-phase]').click();page.locator('button[data-modal="yes"]').click()
-    assert page.locator('input[data-mock-answer]').count()==175
+    assert page.locator('input[data-mock-answer]').count()==40
     assert page.get_by_text('正解：',exact=False).count()==0
-    choices=[{'id':q['question_id'],'answer':q['answer']} for q in part2]
-    result=page.evaluate('''qs=>{ for(const q of qs){const inputs=[...document.querySelectorAll('input[data-mock-answer]')];const el=inputs.find(e=>e.dataset.mockAnswer===q.id&&e.value===q.answer);if(!el)return q.id; el.click();}return 'ok';}''',choices)
-    assert result=='ok',result
+    at=0
+    for i,size in enumerate([8,8,7,4,4,4]):
+        page.locator(f'button[data-mock-page="{i}"]').first.click()
+        assert page.locator('article.question').count()==size
+        fill_current(part2[at:at+size])
+        at+=size
+        assert page.evaluate('window.__IPA_APP_STATUS__.records')==0
+    assert at==35
     page.locator('button[data-mock-finalize]').click();page.locator('button[data-modal="yes"]').click()
     assert page.evaluate('window.__IPA_APP_STATUS__.records')==95
     assert page.evaluate('window.__IPA_APP_STATUS__.attempts')==3
