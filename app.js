@@ -453,6 +453,29 @@
   const mockForBank = version => state.mockSessions?.[version];
   const phaseQuestions = (bank, phase) => phase === 'A1' ? questionsFor(bank, 'A1') :
     [...questionsFor(bank, 'A2'), ...questionsFor(bank, 'B')];
+  // Both modes display the exact same agreed 10 / 8 / 4 question units.
+  // Study mode grades each unit; mock mode only paginates and never grades before the final submit.
+  function mockDisplayGroups(bank, phase) {
+    if (!isFullMock(bank)) return [];
+    return phase === 'A1' ? studyGroups(bank, 'A1') :
+      [...studyGroups(bank, 'A2'), ...studyGroups(bank, 'B')];
+  }
+  function mockPageIndex(session, bank) {
+    const groups = mockDisplayGroups(bank, session.phase);
+    const raw = session.pageByPhase?.[session.phase];
+    return Number.isInteger(raw) && raw >= 0 && raw < groups.length ? raw : 0;
+  }
+  function selectMockPage(index) {
+    const session = activeMock();
+    const bank = session && state.banks[session.bank_version];
+    if (!session || !bank || remainingSeconds(session) <= 0) return;
+    const groups = mockDisplayGroups(bank, session.phase);
+    if (!Number.isInteger(index) || index < 0 || index >= groups.length)
+      return notify('指定された模試のページが見つかりません', true);
+    if (!session.pageByPhase) session.pageByPhase = {};
+    session.pageByPhase[session.phase] = index;
+    persist(); render(); window.scrollTo(0, 0);
+  }
   const remainingSeconds = session => Math.max(0, phaseLimit(session.phase) -
     Math.floor((Date.now() - Date.parse(session.phaseStartedAt)) / 1000));
   const clockLabel = sec => `${String(Math.floor(sec / 3600)).padStart(2, '0')}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
@@ -466,7 +489,7 @@
       if (session?.phase === 'done') return showMockReview(version);
       session = {run_id: uniqueId(), bank_version:version, phase:'A1',
         startedAt:new Date().toISOString(), phaseStartedAt:new Date().toISOString(),
-        answers:{},timestamps:{},phaseDurations:{},phaseCompleted:{}};
+        answers:{},timestamps:{},phaseDurations:{},phaseCompleted:{},pageByPhase:{A1:0,A2B:0}};
       state.mockSessions[version] = session;
     }
     state.selectedBank = version;
@@ -503,6 +526,8 @@
     session.phaseDurations.A1=Math.min(phaseLimit('A1'),Math.max(0,Math.floor((Date.now()-Date.parse(session.phaseStartedAt))/1000)));
     session.phaseCompleted.A1=new Date().toISOString();
     session.phase='A2B';session.phaseStartedAt=new Date().toISOString();
+    if (!session.pageByPhase) session.pageByPhase = {};
+    session.pageByPhase.A2B=0;
     if(!persist()) return;
     render();window.scrollTo(0,0);
     notify(`A-1の回答を確定しました。A-2・Bの120分を開始します。${expired?'制限時間終了により自動移行しました。':''}`);
@@ -571,7 +596,7 @@
     const session=running||mockForBank(state.selectedBank);
     const bank=session?state.banks[session.bank_version]:(isFullMock(currentBank())?currentBank():bankList().find(isFullMock));
     if(!bank||!isFullMock(bank)) return `<div class="panel"><h2>本番95問模試</h2><p>95問（A-1 60問、A-2 23問、B 12問）の問題集が登録されると模試を開始できます。</p><button class="btn" data-view="library">問題集ライブラリを開く</button></div>`;
-    if(!session) return `<div class="panel"><h2>本番95問模試</h2><p>A-1 60問・90分とA-2＋B 35問・120分を続けて解答します。最終提出まで正解を表示しません。</p><button class="btn primary" data-mock-start="${esc(bank.bank_version)}">95問模試を開始する</button></div>`;
+    if(!session) return `<div class="panel"><h2>本番95問模試</h2><p>A-1は10問×6、A-2は8・8・7問、Bは4問×3に分けて表示します。A-1 90分、A-2＋B 120分の時間制限は段階全体に適用します。途中の採点・解説は行わず、全95問の最終提出後に採点します。</p><button class="btn primary" data-mock-start="${esc(bank.bank_version)}">分割表示の95問模試を開始する（途中採点なし）</button></div>`;
     if(session.phase==='done') {
       const rows=state.records.filter(r=>r.mock_run_id===session.run_id);
       const c=rows.filter(r=>r.correct).length;
@@ -579,11 +604,37 @@
       const review=bank.questions.map((q,i)=>renderQuestion(q,i,session.answers[q.question_id]||'?',true)).join('');
       return `<div class="panel"><p class="eyebrow">FULL MOCK RESULT · ${esc(bankLabel(bank))}</p><h2>本番95問模試の採点結果</h2><div class="metrics">${metric('合計',`${c}/95`)}${metric('正答率',percentage(c,95))}${metric('不明',String(rows.filter(r=>r.unknown).length))}${metric('所要時間',`${Math.round((session.phaseDurations.A1+session.phaseDurations.A2B)/60)}分`)}</div><div class="metrics">${parts}</div><p>最終提出後のため正解・個別解説を表示します。問題別成績は保存済みです。</p>${review}<div class="sticky-actions"><button class="btn" data-mock-retake="1">95問を再演習</button><button class="btn primary" data-view="dashboard">成績ダッシュボード</button></div></div>`;
     }
-    const phase=session.phase,qs=phaseQuestions(bank,phase),answered=qs.filter(q=>session.answers[q.question_id]).length;
-    const list=qs.map((q,i)=>{const label=phase==='A2B'&&q.section==='B'?'科目B':phase==='A2B'?'科目A-2':'科目A-1';
-      return `<article class="question" data-question-id="${esc(q.question_id)}"><div class="question-meta"><span class="question-num">${label}・問${i+1} ／ ${esc(q.question_id)}</span><span class="micro">${esc(q.major)} › ${esc(q.minor)} · ${esc(q.difficulty)}</span></div>${q.case?`<div class="case">${esc(q.case)}</div>`:''}<div class="stem">${esc(q.stem)}</div><div class="choices">${q.options.map((option,j)=>`<label class="choice"><input type="radio" data-mock-answer="${esc(q.question_id)}" name="mock-${esc(q.question_id)}" value="${LETTERS[j]}" ${session.answers[q.question_id]===LETTERS[j]?'checked':''}><b>${LETTERS[j]}</b><span>${esc(option)}</span></label>`).join('')}<label class="choice unknown-choice"><input type="radio" data-mock-answer="${esc(q.question_id)}" name="mock-${esc(q.question_id)}" value="?" ${session.answers[q.question_id]==='?'?'checked':''}><b>?</b><span>わからない（0点として計上）</span></label></div></article>`;
+    const phase=session.phase,allQs=phaseQuestions(bank,phase);
+    const groups=mockDisplayGroups(bank,phase),page=mockPageIndex(session,bank);
+    const qs=groups[page]||[],answered=allQs.filter(q=>session.answers[q.question_id]).length;
+    const a2Count=studyGroups(bank,'A2').length;
+    const localBlock=phase==='A1'?page:page<a2Count?page:page-a2Count;
+    const section=phase==='A1'?'A1':page<a2Count?'A2':'B';
+    const sectionName=section==='A1'?'A-1':section==='A2'?'A-2':'B';
+    const sectionOffset=phase==='A1'?0:page<a2Count?0:23;
+    const sectionStart=qs.length?questionsFor(bank,section).findIndex(q=>q.question_id===qs[0].question_id):0;
+    const sectionTotal=studyGroups(bank,section).length;
+    const nav=groups.map((g,i)=>{
+      const p=phase==='A1'?'A-1':i<a2Count?'A-2':'B';
+      const n=phase==='A1'?i+1:i<a2Count?i+1:i-a2Count+1;
+      const num=g.filter(q=>!!session.answers[q.question_id]).length;
+      return `<button class="btn ${i===page?'primary':''}" data-mock-page="${i}" aria-current="${i===page?'page':'false'}">${p} 第${n}セット（${num}/${g.length}）</button>`;
     }).join('');
-    return `<div class="panel"><p class="eyebrow">TIMED FULL MOCK · ${esc(bankLabel(bank))}</p><h2>${phase==='A1'?'第1段階：科目A-1（60問・90分）':'第2段階：科目A-2（23問）＋B（12問）・120分'}</h2><p><b>制限時間：</b><span id="mock-clock" class="mock-clock">${clockLabel(remainingSeconds(session))}</span> ／ <span id="mock-progress">${answered}/${qs.length}問回答済み</span></p><div class="progress"><span id="mock-progress-bar" style="width:${100*answered/qs.length}%"></span></div><p class="micro">途中の回答はこのブラウザに随時保存されます。ページを閉じても制限時間は進みます。A-1は次に進むと戻れません。未回答は確定時に「わからない」として処理します。正解は最終提出まで表示されません。</p>${list}<div class="sticky-actions"><span id="mock-progress-bottom" class="micro">${phase==='A1'?'A-1終了後に次へ':'最終提出時に全95問を採点'}</span><button class="btn primary" ${phase==='A1'?'data-mock-phase="1"':'data-mock-finalize="1"'}>${phase==='A1'?'A-1を確定してA-2＋Bへ':'本番95問を最終提出・採点'}</button></div></div>`;
+    const list=qs.map((q,i)=>`<article class="question" data-question-id="${esc(q.question_id)}"><div class="question-meta"><span class="question-num">科目${sectionName}・問${sectionStart+i+1} ／ ${esc(q.question_id)}</span><span class="micro">${esc(q.major)} › ${esc(q.minor)} · ${esc(q.difficulty)}</span></div>${q.case?`<div class="case">${esc(q.case)}</div>`:''}<div class="stem">${esc(q.stem)}</div><div class="choices">${q.options.map((option,j)=>`<label class="choice"><input type="radio" data-mock-answer="${esc(q.question_id)}" name="mock-${esc(q.question_id)}" value="${LETTERS[j]}" ${session.answers[q.question_id]===LETTERS[j]?'checked':''}><b>${LETTERS[j]}</b><span>${esc(option)}</span></label>`).join('')}<label class="choice unknown-choice"><input type="radio" data-mock-answer="${esc(q.question_id)}" name="mock-${esc(q.question_id)}" value="?" ${session.answers[q.question_id]==='?'?'checked':''}><b>?</b><span>わからない（0点として計上）</span></label></div></article>`).join('');
+    const isLast=page===groups.length-1;
+    const action=isLast?
+      `<button class="btn primary" ${phase==='A1'?'data-mock-phase="1"':'data-mock-finalize="1"'}>${phase==='A1'?'A-1の60問を確定してA-2＋Bへ':'本番95問を最終提出・採点'}</button>`:
+      `<button class="btn primary" data-mock-page="${page+1}">次の${groups[page+1].length}問へ</button>`;
+    return `<div class="panel"><p class="eyebrow">TIMED FULL MOCK · ${esc(bankLabel(bank))}</p>
+      <h2>${phase==='A1'?'第1段階：科目A-1（60問・90分）':'第2段階：科目A-2（23問）＋B（12問）・120分'}</h2>
+      <div class="summary"><b>科目${sectionName}：第${localBlock+1}/${sectionTotal}セット（表示${qs.length}問）</b>
+      <p>表示は少数問題ずつ。模試モードのため<b>途中採点はしません</b>。全95問の最終提出後にまとめて採点します。</p></div>
+      <p><b>制限時間：</b><span id="mock-clock" class="mock-clock">${clockLabel(remainingSeconds(session))}</span> ／ <span id="mock-progress">${answered}/${allQs.length}問回答済み</span></p>
+      <div class="progress"><span id="mock-progress-bar" style="width:${100*answered/allQs.length}%"></span></div>
+      <p class="micro">ページ移動では残り時間はリセットされません。答案はブラウザ内に保存します。A-1の最終確定後はA-1に戻れません。未回答は最終的に「わからない」として0点で記録されます。</p>
+      <div class="actions" role="group" aria-label="模試ページの切り替え">${nav}</div>
+      ${list}<div class="sticky-actions"><span id="mock-progress-bottom" class="micro">${phase==='A1'?'A-1 90分共通・途中採点なし':'A-2＋B 120分共通・途中採点なし'}</span>
+        <div class="actions">${page>0?`<button class="btn" data-mock-page="${page-1}">前のセットへ</button>`:''}${action}</div></div></div>`;
   }
 
   function renderSidebar(){
@@ -597,7 +648,7 @@
         (att?`直近 ${att.correct}/${att.total}問正解`:`${Object.keys(d.answers).length}/${count}問選択済`);
       return `<button class="navbtn ${active==='study'&&p===state.selectedSection?'active':''}" data-section="${p}" data-bank="${esc(chosen.bank_version)}">${PART_NAMES[p]}<small>${count}問 · ${status}</small></button>`;
     }).join('')}
-    <button class="navbtn ${active==='mock'?'active':''}" data-view="mock">本番95問模試<small>科目A-1 90分／A-2・B 120分</small></button>
+    <button class="navbtn ${active==='mock'?'active':''}" data-view="mock">本番95問模試（途中採点なし）<small>10/8/4問ずつ表示・採点は最終提出後</small></button>
     <button class="navbtn ${active==='dashboard'?'active':''}" data-view="dashboard">成績ダッシュボード<small>全問題集・日付別・分野別</small></button>
     <button class="navbtn ${active==='history'?'active':''}" data-view="history">復習・全履歴<small>不正解・わからない・再演習</small></button>
     <button class="navbtn ${active==='cloud'?'active':''}" data-view="cloud">クラウド成績同期<small>${esc(cloud.statusBrief())}・Google Sheets</small></button>
@@ -659,11 +710,11 @@
       const attempted = state.attempts.filter(a => a.bank_version === bank.bank_version).length;
       return `<section class="library-bank"><div><div class="eyebrow">${esc(bank.audit_status)} · ${esc(bank.source || '保存済')}</div><h3>${esc(bankLabel(bank))}</h3><p class="micro">ID: ${esc(bank.bank_version)} ／ 問題数 ${bank.questions.length} ／ 採点済みセット数 ${attempted}</p><p class="micro">${esc(bank.source_notice)}</p></div><div class="actions">${PARTS.map(p => {
         const total = questionsFor(bank, p).length;
-        return total ? `<button class="btn" data-bank="${esc(bank.bank_version)}" data-section="${p}">${p === 'A1' ? 'A-1' : p === 'A2' ? 'A-2' : 'B'} ${total}問</button>` : '';
-      }).join('')}${isFullMock(bank) ? `<button class="btn primary" data-mock-start="${esc(bank.bank_version)}">本番95問模試を開始／再開</button>` : ''}</div></section>`;
+        return total ? `<button class="btn primary" data-bank="${esc(bank.bank_version)}" data-section="${p}">科目${p === 'A1' ? 'A-1' : p === 'A2' ? 'A-2' : 'B'}：${p==='A1'?'10問ずつ':p==='A2'?'8・8・7問': '4問ずつ'}採点・解説</button>` : '';
+      }).join('')}${isFullMock(bank) ? `<button class="btn" data-mock-start="${esc(bank.bank_version)}">時間制限付き模試（途中採点なし・小分け表示）</button>` : ''}</div></section>`;
     }).join('');
     return `<div class="panel"><div class="head-row"><div><p class="eyebrow">QUESTION CATALOG</p><h2>問題集ライブラリ</h2></div><span class="tag">${bankList().length}問題集</span></div>
-      <p>新しく品質監査した問題集JSONを追加すれば、学習画面はそのままで新規セットが利用できます。過去の採点履歴は消しません。</p>
+      <p><b>標準の学習方法：</b>各科目の「採点・解説」ボタンを選択してください。A-1は10問ずつ、A-2は8・8・7問、Bは4問ずつ採点します。「時間制限付き模試」は同じ分割表示ですが、全95問の最終提出まで採点しません。既存の成績は保持します。</p>
       <div class="actions"><button id="add-bank" class="btn primary" data-import-bank="1">問題集JSONを追加</button><button class="btn" data-sync="1">公開カタログを再読込</button></div>
       <p id="catalog-status" class="micro">カタログ：${esc(state.catalogStatus)}</p>
       <p class="micro">JSONの項目や解説の欠落・ID重複を検査します。ただし技術的な正確性・誤答の妥当性は自動で保証できません。品質監査済みのデータを追加してください。</p>
@@ -919,6 +970,7 @@
       if (button.dataset.modal) { completeAsk(button.dataset.modal === 'yes'); return; }
       if (!$('modal').hidden) return;
       if (button.dataset.mockStart) startMock(button.dataset.mockStart);
+      else if (button.dataset.mockPage !== undefined) selectMockPage(Number(button.dataset.mockPage));
       else if (button.dataset.mockPhase) submitMockPhase();
       else if (button.dataset.mockFinalize) submitMockFinal();
       else if (button.dataset.mockRetake) retakeMock();
