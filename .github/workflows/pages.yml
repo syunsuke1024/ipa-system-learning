@@ -37,6 +37,8 @@ jobs:
         run: python tests/test_full95_retirement.py
       - name: Test 95-question learning batches (A1 10x6, A2 8+8+7, B 4x3)
         run: python tests/test_study_batches.py
+      - name: Test full95 chunk display and grading for every published bank
+        run: python tests/test_all_public_banks_pagination.py
       - name: Test timed 95-question mock mode with synthetic fixture (no exam bank release)
         run: python tests/test_full_mock.py
       - name: Test the audited 95-question bank through grading (93/95, one unknown)
