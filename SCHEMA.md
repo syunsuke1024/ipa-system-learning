@@ -85,3 +85,7 @@ Googleユーザーがブラウザから初回接続時に作成する非公開�
 - 公開カタログの全問題集はA-1=60、A-2=23、B=12の95問固定。学習モードは6+3+3の計12採点セット（10×6、8+8+7、4×3）。
 - 本番模試は同じ単位でページを表示するが、`mode=mock` の成績保存は最終提出時の95問題別記録＋3科目別採点セットのまま維持する。模試のページ移動は答案 `mockSessions[bank_version].pageByPhase` に保存し、途中採点は行わない。旧保存データでこのフィールドが欠ける場合は各段階の第1ページから再開する。
 - `tools/verify_catalog.py` の95問構成ゲートと `tests/test_all_public_banks_pagination.py` の全公開問題集のUI動作確認を両方通してから公開する。
+
+## 講義復習管理（ReviewLog v1）
+
+非公開の同じGoogle Sheetsに任意のタブ ReviewLog を置く。A1:I1 は `review_id,bank_version,question_id,question_version,reviewed_at,status,assessment,topics,remaining`。全列文字列、日時はタイムゾーン付きISO 8601、status は in_progress / completed。講義担当者が新規IDで追記する。ブラウザは読み取り専用で、既存台帳にタブがない場合は従来同期を継続する。新規台帳にはヘッダを作成する。localStorage とバックアップの任意 reviews 配列に保持し、同一ID同一内容を重複排除、内容不一致を拒否する。問題集・ID・版の完全一致で過去誤答と対応付け、講義完了後の最新回答が誤答なら再復習、翌日以降（日本時間）の正答なら定着確認済み。それ以外は講義完了のまま。講義記録は得点に含めない。個人の講義記録は公開リポジトリに入れない。
