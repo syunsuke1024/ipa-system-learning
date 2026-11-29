@@ -85,7 +85,12 @@ def verify(root):
         audit_file=safe_file(root,entry.get('audit_file'),'audits')
         bank=json_file(file)
         audit=json_file(audit_file)
-        results.append(validate_pair(bank,audit,version))
+        result=validate_pair(bank,audit,version)
+        # Hard release gate: all published banks must satisfy the agreed
+        # 60/23/12 profile so the UI's 10x6 / 8+8+7 / 4x3 grouping is deterministic.
+        insist(result['questions']==95 and result['sections']=={'A1':60,'A2':23,'B':12},
+               f"{version}: 公開対象はA-1=60、A-2=23、B=12の95問セットでなければなりません")
+        results.append(result)
         for q in bank['questions']:
             key=(q['question_id'],q['question_version'])
             insist(key not in seen_questions, f'異なる問題集で同一ID/版を再利用: {key}, {seen_questions.get(key)} と {version}')
