@@ -12,6 +12,12 @@
       "bank_version": "ipa-pds-system-original95-20261123-v1",
       "audit_status": "作問者自己監査Q1/Q2/Q4各95問合格、最低8/10。独立第三者監査未実施。",
       "audit_file": "audits/2026-11-23-original95-v1-audit.json"
+    },
+    {
+      "file": "catalog/2026-11-29-fresh95-v1.json",
+      "bank_version": "ipa-pds-system-fresh95-20261129-v1",
+      "audit_status": "作問者自己監査Q1/Q2/Q4全95問合格・最低8/10（独立第三者監査ではない）",
+      "audit_file": "audits/2026-11-29-fresh95-v1-audit.json"
     }
   ]
 }
