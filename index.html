@@ -1003,7 +1003,7 @@ window.IPACloudSync = (() => {
       if(lecture?.status==='completed') {
         const subsequent=ordered.find(r=>Date.parse(r.submitted_at)>Date.parse(lecture.reviewed_at));
         if(subsequent&&!subsequent.correct)status='again';
-        else if(subsequent?.correct && subsequent.answer_date > new Date(Date.parse(lecture.reviewed_at)+9*3600000).toISOString().slice(0,10))status='mastered';
+        else if(subsequent?.correct && new Date(Date.parse(subsequent.submitted_at)+9*3600000).toISOString().slice(0,10) > new Date(Date.parse(lecture.reviewed_at)+9*3600000).toISOString().slice(0,10))status='mastered';
       }
       entries.push({wrong,latest,lecture,status});
     }
@@ -1038,7 +1038,7 @@ window.IPACloudSync = (() => {
     }).join('');
     return `<div class="panel"><div class="head-row"><h2>復習・全履歴</h2><span class="tag">${rows.length}記録</span></div><p class="micro">最新の回答が不正解・「わからない」の問題を復習できます。古い記録も削除されません。</p>
       <h3>重点復習 ${wrong.length}問</h3>${wrong.length ? review : '<p class="empty">現在、重点復習の対象はありません。</p>'}
-      <h3>問題単位の採点履歴</h3><div class="tablewrap"><table><thead><tr><th>日時</th><th>問題集・ID・版</th><th>科目・分類</th><th>区分</th><th>回答</th><th>正誤</th></tr></thead><tbody>${rows.slice(0, 300).map(r => `<tr><td>${esc(jpDate(r.submitted_at))}</td><td><span class="micro">${esc(r.bank_version)}</span><br>${esc(r.question_id)} / ${esc(r.question_version)}</td><td>${esc(r.section)} · ${esc(r.major)} › ${esc(r.minor)}</td><td>${r.mode === 'mock' ? '模試' : '演習'}・${r.is_first_seen ? '初見' : '再演習'}</td><td>${r.unknown ? 'わからない' : esc(r.answer)}</td><td>${r.correct ? '正解' : r.unknown ? 'わからない' : '不正解'}</td></tr>`).join('')}</tbody></table></div>${rows.length > 300 ? `<p class="micro">画面は最新300件を表示中（${rows.length}件の記録はJSONにすべて保存）。</p>` : ''}</div>${renderReviewTracking()}${renderBackupPanel()}`;
+      </div>${renderReviewTracking()}<div class="panel"><h3>問題単位の採点履歴</h3><div class="tablewrap"><table><thead><tr><th>日時</th><th>問題集・ID・版</th><th>科目・分類</th><th>区分</th><th>回答</th><th>正誤</th></tr></thead><tbody>${rows.slice(0, 300).map(r => `<tr><td>${esc(jpDate(r.submitted_at))}</td><td><span class="micro">${esc(r.bank_version)}</span><br>${esc(r.question_id)} / ${esc(r.question_version)}</td><td>${esc(r.section)} · ${esc(r.major)} › ${esc(r.minor)}</td><td>${r.mode === 'mock' ? '模試' : '演習'}・${r.is_first_seen ? '初見' : '再演習'}</td><td>${r.unknown ? 'わからない' : esc(r.answer)}</td><td>${r.correct ? '正解' : r.unknown ? 'わからない' : '不正解'}</td></tr>`).join('')}</tbody></table></div>${rows.length > 300 ? `<p class="micro">画面は最新300件を表示中（${rows.length}件の記録はJSONにすべて保存）。</p>` : ''}</div>${renderBackupPanel()}`;
   }
   function renderBackupPanel() {
     return `<div class="panel"><h3>成績の保存・移行</h3><p>このアプリは成績をブラウザ内に保存します。JSONバックアップには、履歴と登録済み問題集の両方を収録します。</p>
