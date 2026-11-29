@@ -40,9 +40,9 @@ with sync_playwright() as pw:
         page.locator('button[data-modal="yes"]').click()
         assert page.locator(f'button[data-mock-start="{ver}"]').count()==1
         assert '途中採点なし' in page.locator(f'button[data-mock-start="{ver}"]').inner_text()
-        assert '10問ずつ採点' in page.locator(f'button[data-bank="{ver}"][data-section="A1"]').first.inner_text()
-        assert '8・8・7問' in page.locator(f'button[data-bank="{ver}"][data-section="A2"]').first.inner_text()
-        assert '4問ずつ採点' in page.locator(f'button[data-bank="{ver}"][data-section="B"]').first.inner_text()
+        assert '10問ずつ採点' in page.locator(f'.library-bank button[data-bank="{ver}"][data-section="A1"]').inner_text()
+        assert '8・8・7問' in page.locator(f'.library-bank button[data-bank="{ver}"][data-section="A2"]').inner_text()
+        assert '4問ずつ採点' in page.locator(f'.library-bank button[data-bank="{ver}"][data-section="B"]').inner_text()
         total=0
         for part,groupSizes in SIZES.items():
             page.locator(f'button[data-bank="{ver}"][data-section="{part}"]').first.click()
