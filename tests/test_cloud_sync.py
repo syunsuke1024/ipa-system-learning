@@ -138,7 +138,7 @@ with sync_playwright() as pw:
   append_answer('2099-01-03','later-wrong',False)
   p2.locator('button[data-view="dashboard"]').click()
   ok('後の誤答は再復習が必要',p2.locator('#review-tracking [data-review-status="again"]').count()==1)
-  p2.locator('#review-tracking [data-review-status="again"] summary').click()
+  p2.locator('#review-tracking [data-review-status="again"] > summary').click()
   p2.locator('#review-tracking [data-review-bank]').click()
   ok('該当セットを開ける',p2.locator(f'article[data-question-id="{q["question_id"]}"]').count()==1)
   p2.locator('button[data-view="cloud"]').click()
