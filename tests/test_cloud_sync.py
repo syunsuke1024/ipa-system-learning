@@ -59,7 +59,9 @@ def connect(p,client=CLIENT,sheet=''):
 def gradeA1(p):
   p.locator('button[data-section="A1"]').first.click()
   qs=[q for q in SEED['questions'] if q['section']=='A1']
-  for q in qs:p.locator(f'article[data-question-id="{q["question_id"]}"] input[value="{q["answer"]}"]').check()
+  for i,q in enumerate(qs):
+    value=next(x for x in 'ABCD' if x!=q['answer']) if i==0 else q['answer']
+    p.locator(f'article[data-question-id="{q["question_id"]}"] input[value="{value}"]').check()
   p.locator('#submit-set').click();assert p.locator('#modal').is_visible()
   p.locator('[data-modal="yes"]').click()
   assert p.evaluate('window.__IPA_APP_STATUS__.records')==10
@@ -96,12 +98,19 @@ with sync_playwright() as pw:
   ok('別ブラウザで10問と採点セットを復元','同期成功' in msg and p2.evaluate('window.__IPA_APP_STATUS__.records')==10 and p2.evaluate('window.__IPA_APP_STATUS__.attempts')==1)
   ok('別ブラウザの初回接続は不要な追記なし',p2.evaluate("window.__cloudMock.requests.filter(x=>x.url.includes(':append')).length") == 0)
   # Synthetic lecture fixture; no private data.
-  p2.evaluate("(row)=>{window.__cloudMock.reviews=[row]}",['test-review',SEED['bank_version'],SEED['questions'][0]['question_id'],SEED['questions'][0]['question_version'],'2020-01-01T00:00:00+09:00','completed','test assessment','test topics','test remaining'])
+  p2.evaluate("(row)=>{window.__cloudMock.reviews=[row]}",['test-review',SEED['bank_version'],SEED['questions'][0]['question_id'],SEED['questions'][0]['question_version'],'2099-01-01T00:00:00+09:00','completed','test assessment','test topics','test remaining'])
   p2.locator('[data-cloud="sync"]').click()
   p2.wait_for_function("document.querySelector('#cloud-status').textContent.includes('講義記録1件取得')")
   ok('講義記録は採点記録に混ぜず保存',p2.evaluate("JSON.parse(localStorage.getItem('ipa-system-unified-study-v1')).reviews.length")==1 and p2.evaluate('window.__IPA_APP_STATUS__.records')==10)
   p2.locator('button[data-view="dashboard"]').click()
   ok('ダッシュボードに講義復習管理を表示',p2.locator('#review-tracking').count()==1)
+  ok('誤答に講義完了が表示される',p2.locator('#review-tracking [data-review-status="completed"]').count()==1)
+  p2.locator('#review-filter').select_option('new')
+  ok('未復習の絞り込みで講義済みを除外',p2.locator('#review-tracking [data-review-status]').count()==0)
+  p2.locator('#review-filter').select_option('completed')
+  ok('講義完了フィルタ',p2.locator('#review-tracking [data-review-status="completed"]').count()==1)
+  p2.locator('button[data-view="history"]').click()
+  ok('復習履歴にも講義管理を表示',p2.locator('#review-tracking [data-review-status="completed"]').count()==1)
   p2.locator('button[data-view="cloud"]').click()
   # Inject a corrupted answer with same ID, ensure reject without modifying local state.
   changed=p2.evaluate('window.__cloudMock.rows'); rec=next(row for row in changed if row[0]=='RECORD')
