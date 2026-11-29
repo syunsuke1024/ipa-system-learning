@@ -6,6 +6,7 @@ window.IPACloudSync = (() => {
   const SCOPE = 'https://www.googleapis.com/auth/drive.file';
   const SCHEMA = 'ipa-study-cloud-log-v1';
   const TAB = 'LearningLog';
+  const REVIEW_HEADERS=['review_id','bank_version','question_id','question_version','reviewed_at','status','assessment','topics','remaining'];
   const HEADERS = ['kind','id','attempt_id','bank_version','question_id','question_version','section','major',
     'minor','difficulty','answer','correct','unknown','mode','is_first_seen','answered_at',
     'submitted_at','answer_date','elapsed_seconds','payload_json'];
@@ -78,14 +79,14 @@ window.IPACloudSync = (() => {
     async function makeSheet() {
       const data=await api('https://sheets.googleapis.com/v4/spreadsheets',{
         method:'POST',body:JSON.stringify({properties:{title:'IPA_SYSTEM_PRIVATE_LEARNING_RECORDS_v1'},
-          sheets:[{properties:{title:TAB,gridProperties:{frozenRowCount:1}}},{properties:{title:'Config'}}]})
+          sheets:[{properties:{title:TAB,gridProperties:{frozenRowCount:1}}},{properties:{title:'Config'}},{properties:{title:'ReviewLog',gridProperties:{frozenRowCount:1}}}]})
       });
       if (!validId(data.spreadsheetId)) throw Error('Google Sheetsから有効なIDが返りませんでした');
       settings.sheetId=data.spreadsheetId; save();
       // Write metadata first and headers second. A partially initialized sheet is never used for recording.
       await api(sheetUrl('/values:batchUpdate'),{method:'POST',body:JSON.stringify({valueInputOption:'RAW',data:[
         {range:'Config!A1:B2',values:[['schema_version',SCHEMA],['data_policy','append-only; never publish']]},
-        {range:`${TAB}!A1:T1`,values:[HEADERS]}
+        {range:`${TAB}!A1:T1`,values:[HEADERS]}, {range:'ReviewLog!A1:I1',values:[REVIEW_HEADERS]}
       ]})});
     }
     async function checkSheet() {
@@ -121,6 +122,16 @@ window.IPACloudSync = (() => {
       }
       return {schema_version:'ipa-unified-study-1',records,attempts};
     }
+    async function readReviews() {
+      // Old ledgers may lack the optional tab; metadata distinguishes absent from access errors.
+      const meta=await api(sheetUrl('?fields=sheets(properties(title))'));
+      if(!Array.isArray(meta.sheets))throw Error('講義記録シートの確認に失敗しました');
+      if(!meta.sheets.some(s=>s.properties?.title==='ReviewLog'))return null;
+      const data=await api(sheetUrl('/values/'+encodeURIComponent('ReviewLog!A1:I')+'?valueRenderOption=UNFORMATTED_VALUE'));
+      const [header,...rows]=data.values||[];
+      if(JSON.stringify(header)!==JSON.stringify(REVIEW_HEADERS))throw Error('講義記録シートのヘッダが一致しません');
+      return rows.filter(r=>r.length).map(row=>Object.fromEntries(REVIEW_HEADERS.map((k,i)=>[k,row[i]??''])));
+    }
     function assertNoConflict(remote) {
       // Dry-run merge in isolated app state (does not mutate originals on failure).
       callbacks.validateMerge(remote);
@@ -131,6 +142,8 @@ window.IPACloudSync = (() => {
       try {
         await checkSheet();
         const remote=await readLog();
+        const reviews=await readReviews();
+        if(reviews!==null)remote.reviews=reviews;
         assertNoConflict(remote);
         const local=callbacks.getState();
         const rid=new Set(remote.records.map(r=>r.record_id)),aid=new Set(remote.attempts.map(a=>a.attempt_id));
@@ -144,13 +157,14 @@ window.IPACloudSync = (() => {
         }
         // Always read back before reporting success. Recover safely from ambiguous writes by retrying.
         const after=await readLog();
+        if(reviews!==null)after.reviews=reviews;
         assertNoConflict(after);
         const afterIds=new Set(after.records.map(r=>r.record_id)),afterAtt=new Set(after.attempts.map(a=>a.attempt_id));
         if (local.records.some(r=>callbacks.isBankRetained?.(r.bank_version)!==false&&!afterIds.has(r.record_id))||local.attempts.some(a=>callbacks.isBankRetained?.(a.bank_version)!==false&&!afterAtt.has(a.attempt_id)))
           throw Error('クラウド書込みの確認ができません。ローカル成績は保持しました。再度同期してください');
         const result=callbacks.mergeRemote(after);
         lastSync=new Date().toLocaleString('ja-JP');lastCounts={remote:after.records.length,uploaded:missingRecords.length,downloaded:result.added};
-        update(`同期成功：クラウド${after.records.length}件／送信${missingRecords.length}件／端末へ追加${result.added}件`);
+        update(`同期成功：クラウド${after.records.length}件／送信${missingRecords.length}件／端末へ追加${result.added}件／講義記録${reviews===null?'未設置':reviews.length+'件取得'}`);
       } catch (err) { update(`同期失敗：${err.message||err}（既存の成績は保持しています）`,true); }
       finally { busy=false;callbacks.render(); }
     }
