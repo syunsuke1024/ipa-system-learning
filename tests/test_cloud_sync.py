@@ -22,6 +22,8 @@ FAKE='''(initial)=>{
     if(window.__cloudMock.failAppend&&url.includes(':append'))return response({error:{message:'Injected failure'}},503);
     if(url.endsWith('/v4/spreadsheets')&&o.method==='POST')return response({spreadsheetId:'sheetMock1234567890123456'});
     if(url.includes('/values:batchUpdate'))return response({totalUpdatedCells:22});
+    if(url.includes('?fields=sheets'))return response({sheets:[{properties:{title:'LearningLog'}},{properties:{title:'Config'}},...(window.__cloudMock.noReviewTab?[]:[{properties:{title:'ReviewLog'}}])]});
+    if(url.includes('ReviewLog'))return response({values:[['review_id','bank_version','question_id','question_version','reviewed_at','status','assessment','topics','remaining'],...(window.__cloudMock.reviews||[])]});
     if(url.includes('/values:batchGet'))return response({valueRanges:[{values:[['schema_version','ipa-study-cloud-log-v1']]},{values:[head]}]});
     if(url.includes(':append')){
       const rows=JSON.parse(o.body).values;window.__cloudMock.rows.push(...rows);
@@ -57,7 +59,9 @@ def connect(p,client=CLIENT,sheet=''):
 def gradeA1(p):
   p.locator('button[data-section="A1"]').first.click()
   qs=[q for q in SEED['questions'] if q['section']=='A1']
-  for q in qs:p.locator(f'article[data-question-id="{q["question_id"]}"] input[value="{q["answer"]}"]').check()
+  for i,q in enumerate(qs):
+    value=next(x for x in 'ABCD' if x!=q['answer']) if i==0 else q['answer']
+    p.locator(f'article[data-question-id="{q["question_id"]}"] input[value="{value}"]').check()
   p.locator('#submit-set').click();assert p.locator('#modal').is_visible()
   p.locator('[data-modal="yes"]').click()
   assert p.evaluate('window.__IPA_APP_STATUS__.records')==10
@@ -93,6 +97,56 @@ with sync_playwright() as pw:
   msg=connect(p2,client=CLIENT,sheet=SHEET)
   ok('別ブラウザで10問と採点セットを復元','同期成功' in msg and p2.evaluate('window.__IPA_APP_STATUS__.records')==10 and p2.evaluate('window.__IPA_APP_STATUS__.attempts')==1)
   ok('別ブラウザの初回接続は不要な追記なし',p2.evaluate("window.__cloudMock.requests.filter(x=>x.url.includes(':append')).length") == 0)
+  # Synthetic lecture fixture; no private data.
+  p2.evaluate("(row)=>{window.__cloudMock.reviews=[row]}",['test-review',SEED['bank_version'],SEED['questions'][0]['question_id'],SEED['questions'][0]['question_version'],'2099-01-01T00:00:00+09:00','completed','test assessment','test topics','test remaining'])
+  p2.locator('[data-cloud="sync"]').click()
+  p2.wait_for_function("document.querySelector('#cloud-status').textContent.includes('講義記録1件取得')")
+  ok('講義記録は採点記録に混ぜず保存',p2.evaluate("JSON.parse(localStorage.getItem('ipa-system-unified-study-v1')).reviews.length")==1 and p2.evaluate('window.__IPA_APP_STATUS__.records')==10)
+  p2.locator('button[data-view="dashboard"]').click()
+  ok('ダッシュボードに講義復習管理を表示',p2.locator('#review-tracking').count()==1)
+  ok('誤答に講義完了が表示される',p2.locator('#review-tracking [data-review-status="completed"]').count()==1)
+  p2.locator('#review-filter').select_option('new')
+  ok('未復習の絞り込みで講義済みを除外',p2.locator('#review-tracking [data-review-status]').count()==0)
+  p2.locator('#review-filter').select_option('completed')
+  ok('講義完了フィルタ',p2.locator('#review-tracking [data-review-status="completed"]').count()==1)
+  p2.locator('button[data-view="history"]').click()
+  ok('復習履歴にも講義管理を表示',p2.locator('#review-tracking [data-review-status="completed"]').count()==1)
+  p2.locator('button[data-view="cloud"]').click()
+  # Verify a subsequent correct answer on the next JST day, then a later wrong answer.
+  p2.locator('[data-cloud="sync"]').click()
+  p2.wait_for_function("document.querySelector('#cloud-status').textContent.includes('同期成功')")
+  ok('講義記録を重複取得しても1件',p2.evaluate("JSON.parse(localStorage.getItem('ipa-system-unified-study-v1')).reviews.length")==1)
+  q=SEED['questions'][0]
+  def append_answer(date, suffix, correct):
+    raw=next(row for row in rows if row[0]=='RECORD' and row[4]==q['question_id'])
+    obj=json.loads(raw[19])
+    value=q['answer'] if correct else next(x for x in 'ABCD' if x!=q['answer'])
+    obj.update(record_id='synthetic-review-'+suffix,attempt_id='synthetic-attempt-'+suffix,answer=value,correct=correct,unknown=False,is_first_seen=False,answered_at=date+'T03:00:00Z',submitted_at=date+'T03:00:00Z',answer_date=date)
+    row=list(raw);row[1]=obj['record_id'];row[2]=obj['attempt_id'];row[10]=value;row[11]=str(correct).lower();row[12]='false';row[14]='false';row[15]=obj['answered_at'];row[16]=obj['submitted_at'];row[17]=date;row[19]=json.dumps(obj,ensure_ascii=False)
+    p2.evaluate('(row)=>window.__cloudMock.rows.push(row)',row)
+    p2.locator('[data-cloud="sync"]').click()
+    p2.wait_for_function("document.querySelector('#cloud-status').textContent.includes('同期成功')")
+  append_answer('2099-01-01','same-day',True)
+  p2.locator('button[data-view="dashboard"]').click()
+  p2.locator('#review-filter').select_option('all')
+  ok('講義当日の正答は定着扱いしない',p2.locator('#review-tracking [data-review-status="completed"]').count()==1)
+  p2.locator('button[data-view="cloud"]').click()
+  append_answer('2099-01-02','later-day',True)
+  p2.locator('button[data-view="dashboard"]').click()
+  ok('翌日以降の正答は定着確認済み',p2.locator('#review-tracking [data-review-status="mastered"]').count()==1)
+  p2.locator('button[data-view="cloud"]').click()
+  append_answer('2099-01-03','later-wrong',False)
+  p2.locator('button[data-view="dashboard"]').click()
+  ok('後の誤答は再復習が必要',p2.locator('#review-tracking [data-review-status="again"]').count()==1)
+  p2.locator('#review-tracking [data-review-status="again"] > summary').click()
+  p2.locator('#review-tracking [data-review-bank]').click()
+  ok('該当セットを開ける',p2.locator(f'article[data-question-id="{q["question_id"]}"]').count()==1)
+  p2.locator('button[data-view="cloud"]').click()
+  p2.evaluate('window.__cloudMock.noReviewTab=true')
+  p2.locator('[data-cloud="sync"]').click()
+  p2.wait_for_function("document.querySelector('#cloud-status').textContent.includes('講義記録未設置')")
+  ok('旧台帳で講義タブなしでも同期可能',p2.evaluate('window.__IPA_APP_STATUS__.records')==13)
+  p2.evaluate('window.__cloudMock.noReviewTab=false')
   # Inject a corrupted answer with same ID, ensure reject without modifying local state.
   changed=p2.evaluate('window.__cloudMock.rows'); rec=next(row for row in changed if row[0]=='RECORD')
   bad=json.loads(rec[19]);bad['answer']='?' if bad['answer']!='?' else 'B'
@@ -100,7 +154,7 @@ with sync_playwright() as pw:
   p2.evaluate('(r)=>window.__cloudMock.rows=r',changed)
   p2.locator('[data-cloud="sync"]').click()
   p2.wait_for_function("document.querySelector('#cloud-status').textContent.includes('同期失敗')")
-  ok('同じ記録IDの内容矛盾を拒否しローカル記録保持',p2.evaluate('window.__IPA_APP_STATUS__.records')==10 and p2.evaluate("window.__cloudMock.requests.filter(x=>x.url.includes(':append')).length")==0)
+  ok('同じ記録IDの内容矛盾を拒否しローカル記録保持',p2.evaluate('window.__IPA_APP_STATUS__.records')==13 and p2.evaluate("window.__cloudMock.requests.filter(x=>x.url.includes(':append')).length")==0)
   # A transport error after append is retry-safe, despite ambiguous response.
   ctx3,p3=make_page(browser)
   connect(p3)

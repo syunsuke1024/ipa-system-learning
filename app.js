@@ -9,7 +9,7 @@
   const SEED = JSON.parse(document.getElementById('seed-bank').textContent);
   const LEGACY = JSON.parse(document.getElementById('legacy-meta').textContent);
   const fresh = () => ({
-    schema_version: SCHEMA, banks: {}, records: [], attempts: [], drafts: {}, mockSessions: {},
+    schema_version: SCHEMA, banks: {}, records: [], attempts: [], reviews: [], drafts: {}, mockSessions: {},
     schedule: { exam: '', applicationFrom: '', applicationTo: '' },
     selectedBank: SEED.bank_version, selectedSection: 'A1', studyPages: {},
     view: 'study', dashboardMode: 'first', dashboardExamMode: 'learning', dashboardBank: 'all',
@@ -22,6 +22,7 @@
   let noticeTimer = null;
   let storageLocked = false;
   let loadedSources = {};
+  let reviewFilter = 'all';
   const cloud = window.IPACloudSync.create({
     getState: () => state,
     isBankRetained: version => !bankList().some(isFullMock) || isFullMock(state.banks[version]),
@@ -203,6 +204,7 @@
       state = { ...fresh(), ...existing, banks: existing.banks || {},
         drafts: existing.drafts || {}, studyPages: existing.studyPages || {}, mockSessions: existing.mockSessions || {},
         schedule: { ...fresh().schedule, ...(existing.schedule || {}) } };
+      try { state.reviews=mergeReviews([]); } catch(e) { storageLocked=true; state.reviews=[]; notify('講義記録の読込に失敗。既存保存データを保護します。',true); }
     }
     // Inline source is available even if the catalog fetch fails in a local-file preview.
     try { registerBanks([SEED], '内蔵サンプル（品質監査済み）'); }
@@ -741,21 +743,82 @@
       <div class="panel"><div class="head-row"><h3>日付別正答率の推移</h3><label class="micro">対象分野 <select id="report-major"><option value="all">全分野</option>${majors.map(m => `<option value="${esc(m.name)}" ${major === m.name ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label></div>
       ${dayGraph(trendRecords)}<h3>試験日・申込期間（公式確定後に設定）</h3><div class="filter-bar schedule"><label>試験日<input type="date" data-schedule="exam" value="${esc(state.schedule.exam)}"></label><label>申込開始日<input type="date" data-schedule="applicationFrom" value="${esc(state.schedule.applicationFrom)}"></label><label>申込終了日<input type="date" data-schedule="applicationTo" value="${esc(state.schedule.applicationTo)}"></label></div>
       <p class="micro">試験日はデータの右端以降の日付なら右端に表示し、申込期間は帯で表示します。公式情報の自動取得は行いません。</p></div>
-      ${renderBackupPanel()}`;
+      ${renderReviewTracking()}${renderBackupPanel()}`;
+  }
+  const reviewFields = ['review_id','bank_version','question_id','question_version','reviewed_at','status','assessment','topics','remaining'];
+  const reviewLabels = {new:'未復習',in_progress:'講義中',completed:'講義完了',mastered:'定着確認済み',again:'再復習が必要'};
+  function mergeReviews(incoming) {
+    if (!Array.isArray(incoming)) throw Error('講義記録の形式が不正です');
+    const byId = new Map();
+    for (const item of [...state.reviews, ...incoming]) {
+      if (!item || reviewFields.some(k => typeof item[k] !== 'string') ||
+          reviewFields.slice(0,5).some(k => !item[k]) ||
+          !['in_progress','completed'].includes(item.status) ||
+          !Number.isFinite(Date.parse(item.reviewed_at))) throw Error('講義記録に不正な項目があります');
+      const normalized = Object.fromEntries(reviewFields.map(k => [k,item[k]]));
+      const prior = byId.get(item.review_id);
+      if (prior && JSON.stringify(prior)!==JSON.stringify(normalized)) throw Error('講義記録IDの内容が一致しません');
+      byId.set(item.review_id,normalized);
+    }
+    return [...byId.values()];
+  }
+  function reviewEntries() {
+    const groups=new Map(), lectures=new Map();
+    for (const r of state.records) {
+      const k=recordQuestionKey(r);
+      if(!groups.has(k)) groups.set(k,[]);
+      groups.get(k).push(r);
+    }
+    for (const r of state.reviews) {
+      const k=recordQuestionKey(r), prior=lectures.get(k);
+      if (!prior || Date.parse(r.reviewed_at)>Date.parse(prior.reviewed_at)) lectures.set(k,r);
+    }
+    const entries=[];
+    for(const [key,records] of groups) {
+      const ordered=[...records].sort((a,b)=>Date.parse(b.submitted_at)-Date.parse(a.submitted_at));
+      const wrong=ordered.find(r=>!r.correct);
+      if(!wrong)continue;
+      const lecture=lectures.get(key), latest=ordered[0];
+      let status=lecture?.status||'new';
+      if(lecture?.status==='completed') {
+        const subsequent=ordered.find(r=>Date.parse(r.submitted_at)>Date.parse(lecture.reviewed_at));
+        if(subsequent&&!subsequent.correct)status='again';
+        else if(subsequent?.correct && new Date(Date.parse(subsequent.submitted_at)+9*3600000).toISOString().slice(0,10) > new Date(Date.parse(lecture.reviewed_at)+9*3600000).toISOString().slice(0,10))status='mastered';
+      }
+      entries.push({wrong,latest,lecture,status});
+    }
+    return entries.sort((a,b)=>Date.parse(b.wrong.submitted_at)-Date.parse(a.wrong.submitted_at));
+  }
+  function renderReviewTracking() {
+    const entries=reviewEntries(), filtered=entries.filter(e=>reviewFilter==='all'||e.status===reviewFilter);
+    const counts=Object.keys(reviewLabels).map(k=>esc(reviewLabels[k])+' '+entries.filter(e=>e.status===k).length+'問').join(' ／ ');
+    const majors=Object.entries(entries.reduce((acc,e)=>{const k=e.wrong.major; if(!Object.hasOwn(acc,k))acc[k]=[0,0,0,0,0];acc[k][Object.keys(reviewLabels).indexOf(e.status)]++;return acc;},Object.create(null)));
+    return `<div class="panel" id="review-tracking"><h3>誤答問題・講義復習管理</h3><p class="micro">過去に誤答した全問題（問題集・ID・版ごと）。講義記録は非公開台帳から同期。未同期の場合は表示が古い可能性があります。定着は講義完了日の翌日以降の再演習で正解した場合とし、後の誤答は再復習対象とします。</p><p>${counts}</p><label>復習状況 <select id="review-filter"><option value="all">すべて</option>${Object.entries(reviewLabels).map(([k,v])=>`<option value="${k}" ${reviewFilter===k?'selected':''}>${v}</option>`).join('')}</select></label>
+      <details><summary>分野別の復習進捗</summary><div class="tablewrap"><table><thead><tr><th>分野</th>${Object.values(reviewLabels).map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${majors.map(([k,v])=>`<tr><td>${esc(k)}</td>${v.map(n=>`<td>${n}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>
+      ${filtered.map(({wrong:r,lecture,status,latest})=>{const q=questionAt(r.bank_version,r.question_id,r.question_version);return `<details class="review" data-review-status="${status}"><summary>${esc(r.question_id)} · ${esc(r.major)} › ${esc(r.minor)} · ${reviewLabels[status]}</summary><p class="micro">${esc(r.bank_version)} / ${esc(r.question_version)} · 最新解答：${latest.correct?'正解':'不正解'}（${esc(latest.answer_date)}、${latest.mode==='mock'?'模試':'演習'}）</p>${lecture?`<p>講義日：${esc(jpDate(lecture.reviewed_at))} ／ ${esc(lecture.assessment)}</p><p>学習内容：${esc(lecture.topics)}</p><p>残る課題：${esc(lecture.remaining)}</p>`:''}${q?`<p class="stem">${esc(q.stem)}</p>${renderExplanation(q,r.answer)}<button class="btn" data-review-bank="${esc(r.bank_version)}" data-review-question="${esc(r.question_id)}" data-review-version="${esc(r.question_version)}">該当セットを開く（再演習）</button>`:'<p>問題本文未登録</p>'}</details>`;}).join('')||'<p class="empty">対象の問題はありません。</p>'}</div>`;
+  }
+  function openReviewSet(button) {
+    const b=button.dataset, q=questionAt(b.reviewBank,b.reviewQuestion,b.reviewVersion);
+    if(!q)throw Error('該当問題が見つかりません');
+    const i=studyGroups(state.banks[b.reviewBank],q.section).findIndex(g=>g.some(x=>x.question_id===q.question_id));
+    if(i<0)throw Error('該当セットが見つかりません');
+    state.studyPages[entryKey(b.reviewBank,q.section)]=i;
+    openSet(b.reviewBank,q.section);
   }
   function renderHistory() {
     const rows = [...state.records].sort((a, b) => (b.submitted_at || '').localeCompare(a.submitted_at || ''));
     const latest = new Map();
     for (const r of rows) if (!latest.has(recordQuestionKey(r))) latest.set(recordQuestionKey(r), r);
     const wrong = [...latest.values()].filter(r => !r.correct);
+    const statusByKey=new Map(reviewEntries().map(e=>[recordQuestionKey(e.wrong),e.status]));
     const review = wrong.slice(0, 50).map(r => {
       const q = questionAt(r.bank_version, r.question_id, r.question_version);
       if (!q) return `<p class="micro">${esc(r.question_id)}（問題本文未登録） · ${r.unknown ? 'わからない' : '不正解'}</p>`;
-      return `<details class="review" open><summary>${esc(r.question_id)} · ${esc(q.minor)} · ${r.unknown ? 'わからない' : '不正解'}</summary><p class="stem">${esc(q.stem)}</p>${renderExplanation(q, r.answer)}</details>`;
+      return `<details class="review" open><summary>${esc(r.question_id)} · ${esc(q.minor)} · ${r.unknown ? 'わからない' : '不正解'} · ${reviewLabels[statusByKey.get(recordQuestionKey(r))]}</summary><p class="stem">${esc(q.stem)}</p>${renderExplanation(q, r.answer)}</details>`;
     }).join('');
     return `<div class="panel"><div class="head-row"><h2>復習・全履歴</h2><span class="tag">${rows.length}記録</span></div><p class="micro">最新の回答が不正解・「わからない」の問題を復習できます。古い記録も削除されません。</p>
       <h3>重点復習 ${wrong.length}問</h3>${wrong.length ? review : '<p class="empty">現在、重点復習の対象はありません。</p>'}
-      <h3>問題単位の採点履歴</h3><div class="tablewrap"><table><thead><tr><th>日時</th><th>問題集・ID・版</th><th>科目・分類</th><th>区分</th><th>回答</th><th>正誤</th></tr></thead><tbody>${rows.slice(0, 300).map(r => `<tr><td>${esc(jpDate(r.submitted_at))}</td><td><span class="micro">${esc(r.bank_version)}</span><br>${esc(r.question_id)} / ${esc(r.question_version)}</td><td>${esc(r.section)} · ${esc(r.major)} › ${esc(r.minor)}</td><td>${r.mode === 'mock' ? '模試' : '演習'}・${r.is_first_seen ? '初見' : '再演習'}</td><td>${r.unknown ? 'わからない' : esc(r.answer)}</td><td>${r.correct ? '正解' : r.unknown ? 'わからない' : '不正解'}</td></tr>`).join('')}</tbody></table></div>${rows.length > 300 ? `<p class="micro">画面は最新300件を表示中（${rows.length}件の記録はJSONにすべて保存）。</p>` : ''}</div>${renderBackupPanel()}`;
+      </div>${renderReviewTracking()}<div class="panel"><h3>問題単位の採点履歴</h3><div class="tablewrap"><table><thead><tr><th>日時</th><th>問題集・ID・版</th><th>科目・分類</th><th>区分</th><th>回答</th><th>正誤</th></tr></thead><tbody>${rows.slice(0, 300).map(r => `<tr><td>${esc(jpDate(r.submitted_at))}</td><td><span class="micro">${esc(r.bank_version)}</span><br>${esc(r.question_id)} / ${esc(r.question_version)}</td><td>${esc(r.section)} · ${esc(r.major)} › ${esc(r.minor)}</td><td>${r.mode === 'mock' ? '模試' : '演習'}・${r.is_first_seen ? '初見' : '再演習'}</td><td>${r.unknown ? 'わからない' : esc(r.answer)}</td><td>${r.correct ? '正解' : r.unknown ? 'わからない' : '不正解'}</td></tr>`).join('')}</tbody></table></div>${rows.length > 300 ? `<p class="micro">画面は最新300件を表示中（${rows.length}件の記録はJSONにすべて保存）。</p>` : ''}</div>${renderBackupPanel()}`;
   }
   function renderBackupPanel() {
     return `<div class="panel"><h3>成績の保存・移行</h3><p>このアプリは成績をブラウザ内に保存します。JSONバックアップには、履歴と登録済み問題集の両方を収録します。</p>
@@ -865,8 +928,10 @@
         throw new Error(`同じ採点IDの件数が不一致です：${attempt.attempt_id}`);
       importAttempts.set(attempt.attempt_id, attempt);
     }
+    const mergedReviews = mergeReviews(incoming.reviews ?? []);
     const additions = [...seen.values()].filter(r => !original.has(r.record_id));
     const newAttempts = [...importAttempts.values()].filter(a => !attemptsById.has(a.attempt_id));
+    state.reviews = mergedReviews;
     state.records.push(...additions);
     state.attempts.push(...newAttempts);
     for (const key of ['exam', 'applicationFrom', 'applicationTo'])
@@ -977,6 +1042,7 @@
       else if (button.dataset.mockReview) showMockReview(button.dataset.mockReview);
       else if (button.dataset.studyBlock !== undefined) selectStudyBlock(Number(button.dataset.studyBlock));
       else if (button.dataset.section && button.dataset.bank) openSet(button.dataset.bank, button.dataset.section);
+      else if (button.dataset.reviewBank) openReviewSet(button);
       else if (button.dataset.view) switchView(button.dataset.view);
       else if (button.dataset.submit) submitSet();
       else if (button.dataset.retry) retrySet();
@@ -992,6 +1058,7 @@
     try {
       if (field.matches('input[data-mock-answer]')) selectMockAnswer(field.dataset.mockAnswer, field.value);
       else if (field.matches('input[data-question]')) selectAnswer(field.dataset.question, field.value);
+      else if (field.id === 'review-filter') { reviewFilter=field.value; render(); }
       else if (field.id === 'dashboard-exam-mode') { state.dashboardExamMode = field.value === 'mock' ? 'mock' : 'learning'; persist(); render(); }
       else if (field.id === 'dashboard-mode') { state.dashboardMode = field.value; persist(); render(); }
       else if (field.id === 'dashboard-bank') { state.dashboardBank = field.value; state.reportMajor = 'all'; persist(); render(); }
