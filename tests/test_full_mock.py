@@ -36,23 +36,44 @@ with sync_playwright() as pw:
     page.locator('button[data-modal="yes"]').click()
     assert page.locator(f'button[data-mock-start="{BANK["bank_version"]}"]').count()==1
     page.locator(f'button[data-mock-start="{BANK["bank_version"]}"]').click()
-    assert page.locator('input[data-mock-answer]').count()==300 # 60*5
+    # Every mock screen must obey the same 10/8/4 display sizes as learning mode.
+    # Mock never grades mid-exam; timer remains per section/phase.
+    assert page.locator('input[data-mock-answer]').count()==50 # A1 page 1, 10 questions * 5 choices
+    assert page.locator('article.question').count()==10
+    assert page.locator('#submit-set').count()==0
+    assert page.locator('button[data-mock-phase]').count()==0
     assert page.get_by_text('正解：',exact=False).count()==0
-    page.locator('input[data-mock-answer]').first.check()
-    # Cancel / verify no grading
+    first=BANK['questions'][0]
+    page.locator(f'article[data-question-id="{first["question_id"]}"] input[value="{first["answer"]}"]').check()
+    for n in range(6):
+        page.locator(f'button[data-mock-page="{n}"]').first.click()
+        assert page.locator('article.question').count()==10
+        assert page.locator('input[data-mock-answer]').count()==50
+        assert page.get_by_text('正解：',exact=False).count()==0
+        assert page.evaluate('window.__IPA_APP_STATUS__.records')==0
+    page.locator('button[data-mock-page="0"]').first.click()
+    assert page.locator(f'article[data-question-id="{first["question_id"]}"] input[value="{first["answer"]}"]').is_checked()
+    page.locator('button[data-mock-page="5"]').first.click()
     page.locator('button[data-mock-phase]').click()
     assert page.locator('#modal').is_visible()
     page.locator('button[data-modal="no"]').click()
     assert page.locator('#modal').is_hidden()
     assert page.evaluate('window.__IPA_APP_STATUS__.records')==0
-    # Save draft and reload
     saved=page.evaluate('localStorage.getItem("ipa-system-unified-study-v1")')
-    d=json.loads(saved);assert d['mockSessions'][BANK['bank_version']]['answers']
+    d=json.loads(saved)
+    assert d['mockSessions'][BANK['bank_version']]['answers'][first['question_id']]==first['answer']
+    assert d['mockSessions'][BANK['bank_version']]['pageByPhase']['A1']==5
     page.locator('button[data-mock-phase]').click()
     page.locator('button[data-modal="yes"]').click()
-    assert page.locator('input[data-mock-answer]').count()==175 # 35*5
     assert page.get_by_text('正解：',exact=False).count()==0
     assert page.evaluate('window.__IPA_APP_STATUS__.records')==0
+    for n,expected in enumerate([8,8,7,4,4,4]):
+        page.locator(f'button[data-mock-page="{n}"]').first.click()
+        assert page.locator('article.question').count()==expected
+        assert page.locator('input[data-mock-answer]').count()==expected*5
+        assert page.locator('#submit-set').count()==0
+        assert page.get_by_text('正解：',exact=False).count()==0
+        assert page.evaluate('window.__IPA_APP_STATUS__.records')==0
     page.locator('button[data-mock-finalize]').click()
     page.locator('button[data-modal="no"]').click()
     assert page.evaluate('window.__IPA_APP_STATUS__.records')==0
